@@ -705,52 +705,70 @@ class VentaService:
     @staticmethod
     def _ajustar_pago_existente(venta, delta: Decimal) -> Decimal:
         """
-        Sube o baja el monto ya cobrado de una venta, modificando el Pago REAL
-        existente (nunca crea uno nuevo). delta > 0 sube el monto pagado,
-        delta < 0 lo baja (puede llegar a eliminar el Pago si llega a cero).
-    
-        Si hay cliente, busca el Pago vía el MovimientoCliente(tipo=PAGO,
+        Sube o baja el monto ya cobrado de una venta, modificando el/los Pago(s)
+        REALES existentes (nunca crea uno nuevo). delta > 0 sube el monto
+        pagado, delta < 0 lo baja (puede llegar a eliminar algún Pago si llega
+        a cero). Si la venta se cobró dividida en más de una forma de pago,
+        el delta se reparte proporcionalmente entre todas, para no cargarle
+        el ajuste entero a una sola forma.
+
+        Si hay cliente, busca los Pago vía los MovimientoCliente(tipo=PAGO,
         venta_id=X) de esta venta puntual — esto funciona tanto si el pago es
         exclusivo de esta venta como si viene repartido entre varias (el monto
         del movimiento siempre refleja la porción de ESTA venta).
-        Si no hay cliente, busca el Pago directo por Pago.venta_id.
-    
+        Si no hay cliente, busca los Pago directo por Pago.venta_id.
+
         Devuelve el delta que no se pudo aplicar (0 si se aplicó completo;
         por ejemplo, si no hay ningún Pago registrado para ajustar).
         """
         if delta == 0:
             return Decimal("0")
-    
-        pago = None
-        mov_pago = None
-    
+
         if venta.cliente_id:
-            mov_pago = MovimientoCliente.query.filter_by(
+            movimientos = MovimientoCliente.query.filter_by(
                 venta_id=venta.id,
                 tipo=TipoMovimientoCliente.PAGO
-            ).order_by(MovimientoCliente.fecha.desc()).first()
-            pago = mov_pago.pago if mov_pago else None
+            ).order_by(MovimientoCliente.fecha.asc()).all()
+            items = [(m.pago, m) for m in movimientos if m.pago]
         else:
-            pago = Pago.query.filter_by(venta_id=venta.id).order_by(Pago.fecha.desc()).first()
-    
-        if not pago:
+            pagos = Pago.query.filter_by(venta_id=venta.id).order_by(Pago.fecha.asc()).all()
+            items = [(p, None) for p in pagos]
+
+        if not items:
             return delta  # no hay nada que ajustar, queda sin aplicar
-    
-        nuevo_monto_pago = Decimal(pago.monto) + delta
-    
-        if nuevo_monto_pago <= 0:
-            sobra = -nuevo_monto_pago
-            db.session.delete(pago)
+
+        monto_total_actual = sum(Decimal(pago.monto) for pago, _ in items)
+        if monto_total_actual <= 0:
+            return delta
+
+        # Reparto proporcional: cada pago se lleva una porcion del delta segun
+        # cuanto representa sobre el total ya cobrado. El ultimo se lleva lo
+        # que sobre, para no perder centavos por el redondeo de los anteriores.
+        restante = delta
+        sobra_total = Decimal("0")
+        for i, (pago, mov_pago) in enumerate(items):
+            if i == len(items) - 1:
+                delta_pago = restante
+            else:
+                proporcion = Decimal(pago.monto) / monto_total_actual
+                delta_pago = (delta * proporcion).quantize(Decimal("0.01"))
+                restante -= delta_pago
+
+            nuevo_monto_pago = Decimal(pago.monto) + delta_pago
+
+            if nuevo_monto_pago <= 0:
+                sobra_total += -nuevo_monto_pago
+                db.session.delete(pago)
+                if mov_pago:
+                    db.session.delete(mov_pago)
+                continue
+
+            pago.monto = nuevo_monto_pago
             if mov_pago:
-                db.session.delete(mov_pago)
-            return sobra
-    
-        pago.monto = nuevo_monto_pago
-        if mov_pago:
-            nuevo_monto_mov = Decimal(mov_pago.monto) + delta
-            mov_pago.monto = nuevo_monto_mov if nuevo_monto_mov > 0 else Decimal("0")
-    
-        return Decimal("0")
+                nuevo_monto_mov = Decimal(mov_pago.monto) + delta_pago
+                mov_pago.monto = nuevo_monto_mov if nuevo_monto_mov > 0 else Decimal("0")
+
+        return sobra_total
  
  
     @staticmethod
