@@ -71,6 +71,11 @@ class Venta(db.Model):
             "pagado": str(self.pagado),
             "saldo": str(self.saldo),  # NUEVO
             "forma_pago": self.forma_pago_display(),
+            "pagos": [
+                {"forma_pago_id": p.forma_pago_id, "forma_pago": p.forma_pago.nombre, "monto": str(p.monto)}
+                for p in sorted(self.pagos or [], key=lambda p: p.id)
+                if p.forma_pago
+            ],
             "estado": self.estado.label if self.estado else None,
             "vendedor": self.vendedor.nombre if self.vendedor else None,
             "cliente": self.cliente.serialize() if self.cliente else None,
