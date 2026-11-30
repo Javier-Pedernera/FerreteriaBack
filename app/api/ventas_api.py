@@ -100,20 +100,30 @@ def update_venta(venta_id):
 @ventas_api.route('/<int:venta_id>/cobrar', methods=['PUT'])
 def cobrar_venta(venta_id):
     data = request.get_json()
-    forma_pago_id = data.get('forma_pago_id')
-    monto_abonado = data.get('monto_abonado')
     persona_autorizada_id = data.get('persona_autorizada_id')
     observaciones = data.get('observaciones')
     recargo_tarjeta = data.get('recargo_tarjeta')
     descuento_aplicado = data.get('descuento_aplicado')
-    if not forma_pago_id or monto_abonado is None:
-        return jsonify({"error": "forma_pago_id y monto_abonado son requeridos"}), 400
+
+    # 'pagos' es el formato nuevo (lista, para poder dividir el cobro en
+    # mas de una forma de pago). Si no viene, se arma uno solo a partir de
+    # forma_pago_id/monto_abonado como se hacia antes.
+    pagos = data.get('pagos')
+    if not pagos:
+        forma_pago_id = data.get('forma_pago_id')
+        monto_abonado = data.get('monto_abonado')
+        if not forma_pago_id or monto_abonado is None:
+            return jsonify({"error": "forma_pago_id y monto_abonado son requeridos"}), 400
+        pagos = [{"forma_pago_id": forma_pago_id, "monto": monto_abonado}]
 
     try:
+        pagos_normalizados = [
+            {"forma_pago_id": p['forma_pago_id'], "monto": float(p['monto'])}
+            for p in pagos
+        ]
         venta_cobrada = VentaService.cobrar_venta(
             venta_id,
-            forma_pago_id,
-            float(monto_abonado),
+            pagos_normalizados,
             persona_autorizada_id,
             observaciones,
             float(recargo_tarjeta) if recargo_tarjeta is not None else 0,

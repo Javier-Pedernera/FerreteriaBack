@@ -33,6 +33,26 @@ class Venta(db.Model):
 
     detalles = db.relationship('DetalleVenta', back_populates='venta', lazy=True)
 
+    def forma_pago_display(self):
+        """
+        Texto de forma de pago para mostrar. Si la venta se cobro con un
+        solo metodo (el caso de siempre), es igual a self.forma_pago.nombre.
+        Si se dividio en mas de un metodo (ej. Efectivo + Transferencia),
+        se arman los nombres en el orden en que se cargaron los pagos.
+        """
+        pagos_con_forma = [p for p in (self.pagos or []) if p.forma_pago]
+        if len(pagos_con_forma) <= 1:
+            return self.forma_pago.nombre if self.forma_pago else None
+
+        nombres = []
+        for p in sorted(pagos_con_forma, key=lambda p: p.id):
+            if p.forma_pago.nombre not in nombres:
+                nombres.append(p.forma_pago.nombre)
+
+        if len(nombres) <= 1:
+            return self.forma_pago.nombre if self.forma_pago else None
+        return " + ".join(nombres)
+
     def actualizar_saldo(self):
         """Actualiza el saldo según total y pagado y setea fecha_pago si se paga totalmente."""
         self.saldo = (self.total or 0) - (self.pagado or 0)
@@ -50,7 +70,7 @@ class Venta(db.Model):
             "descuento": str(self.descuento),
             "pagado": str(self.pagado),
             "saldo": str(self.saldo),  # NUEVO
-            "forma_pago": self.forma_pago.nombre if self.forma_pago else None,
+            "forma_pago": self.forma_pago_display(),
             "estado": self.estado.label if self.estado else None,
             "vendedor": self.vendedor.nombre if self.vendedor else None,
             "cliente": self.cliente.serialize() if self.cliente else None,

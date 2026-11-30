@@ -35,7 +35,7 @@ class Pago(db.Model):
     observaciones = db.Column(db.Text, nullable=True)
  
     cliente = db.relationship('Cliente', back_populates='pagos', lazy=True)
-    venta = db.relationship('Venta', lazy=True)
+    venta = db.relationship('Venta', backref='pagos', lazy=True)
     forma_pago = db.relationship('FormaPago', lazy=True)
  
     def serialize(self):

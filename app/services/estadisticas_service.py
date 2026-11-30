@@ -146,13 +146,22 @@ class EstadisticasService:
     # --------------------------------------------------
     @staticmethod
     def ventas_por_forma_pago(mes=None):
-
+        """
+        'cantidad' cuenta ventas enteras (agrupadas por su forma de pago
+        principal, como siempre). 'total' se reparte en Python entre las
+        formas de pago reales de cada venta, proporcional a lo pagado con
+        cada una - una venta dividida (ej. mitad efectivo, mitad
+        transferencia) no queda atribuida entera a una sola forma. Una
+        venta con una sola forma de pago (el caso de siempre) da el mismo
+        resultado que antes.
+        """
         deleted_status_id = db.session.query(Status.id).filter(Status.code == 'deleted').scalar()
         total_neto = EstadisticasService._total_neto_expr()
 
-        q = db.session.query(
+        # -------- cantidad de ventas por forma de pago principal --------
+        q_cantidad = db.session.query(
+            FormaPago.id.label('forma_pago_id'),
             FormaPago.nombre.label('formaPago'),
-            func.sum(total_neto).label('total'),
             func.count(Venta.id).label('cantidad')
         ).join(
             Venta, Venta.forma_pago_id == FormaPago.id
@@ -160,21 +169,52 @@ class EstadisticasService:
             Venta.fecha_pago.isnot(None),
             Venta.estado_id != deleted_status_id
         )
-        q = EstadisticasService._filtrar_por_mes(q, mes)
-        q = q.group_by(
-            FormaPago.id
-        ).order_by(
-            func.sum(total_neto).desc()
-        )
+        q_cantidad = EstadisticasService._filtrar_por_mes(q_cantidad, mes)
+        q_cantidad = q_cantidad.group_by(FormaPago.id)
 
-        resultados = [
-            {
-                'formaPago': r.formaPago,
-                'total': float(r.total),
-                'cantidad': r.cantidad
-            }
-            for r in q.all()
-        ]
+        cantidades = {r.forma_pago_id: {'formaPago': r.formaPago, 'cantidad': r.cantidad} for r in q_cantidad.all()}
+
+        # -------- monto repartido por forma de pago real --------
+        q_ventas = Venta.query.filter(
+            Venta.fecha_pago.isnot(None),
+            Venta.estado_id != deleted_status_id
+        )
+        q_ventas = EstadisticasService._filtrar_por_mes(q_ventas, mes)
+
+        totales_por_forma = {}
+        for venta in q_ventas.all():
+            descuento_acotado = min(max(float(venta.descuento or 0), 0), 100)
+            total_neto_venta = float(venta.total) * (1 - descuento_acotado / 100)
+
+            pagos_con_forma = [p for p in (venta.pagos or []) if p.forma_pago_id]
+            if not pagos_con_forma:
+                # Venta sin Pago asociado (datos viejos, de antes de que
+                # existiera esta tabla): se atribuye entera a la forma de
+                # pago principal, como antes.
+                if venta.forma_pago_id:
+                    totales_por_forma[venta.forma_pago_id] = (
+                        totales_por_forma.get(venta.forma_pago_id, 0) + total_neto_venta
+                    )
+                continue
+
+            monto_pagado_total = sum(float(p.monto) for p in pagos_con_forma) or 1
+            for p in pagos_con_forma:
+                parte = total_neto_venta * (float(p.monto) / monto_pagado_total)
+                totales_por_forma[p.forma_pago_id] = totales_por_forma.get(p.forma_pago_id, 0) + parte
+
+        resultados = []
+        for forma_pago_id, total in totales_por_forma.items():
+            info_cantidad = cantidades.get(forma_pago_id)
+            nombre = info_cantidad['formaPago'] if info_cantidad else (
+                db.session.query(FormaPago.nombre).filter_by(id=forma_pago_id).scalar()
+            )
+            resultados.append({
+                'formaPago': nombre,
+                'total': round(total, 2),
+                'cantidad': info_cantidad['cantidad'] if info_cantidad else 0,
+            })
+
+        resultados.sort(key=lambda r: r['total'], reverse=True)
 
         total_general = sum(r['total'] for r in resultados)
         for r in resultados:

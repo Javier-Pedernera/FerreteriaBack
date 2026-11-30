@@ -376,39 +376,59 @@ class VentaService:
     @staticmethod
     def cobrar_venta(
         venta_id,
-        forma_pago_id,
-        monto_abonado,
+        pagos,
         persona_autorizada_id=None,
         observaciones=None,
         recargo_tarjeta=0,
         descuento_aplicado=0
     ):
+        """
+        pagos: lista de {"forma_pago_id": int, "monto": float}. Hasta hoy
+        siempre tenia un solo elemento; ahora puede tener 2 (ej. una parte
+        en efectivo y el resto por transferencia).
+        """
         venta = Venta.query.get_or_404(venta_id)
 
         # 🚫 NO operar si está eliminada
         if venta.estado and venta.estado.code == 'deleted':
             raise ValueError("No se puede cobrar una venta eliminada")
 
-        forma_pago = FormaPago.query.get_or_404(forma_pago_id)
+        if not pagos:
+            raise ValueError("Debe indicar al menos una forma de pago")
+        if len(pagos) > 2:
+            raise ValueError("Como mucho se puede dividir el cobro en 2 formas de pago")
+
+        formas_pago = []
+        for p in pagos:
+            forma_pago = FormaPago.query.get_or_404(p['forma_pago_id'])
+            formas_pago.append(forma_pago)
+
+        es_cuenta_corriente = any(fp.nombre.lower() == 'cuenta corriente' for fp in formas_pago)
+        if es_cuenta_corriente and len(pagos) > 1:
+            raise ValueError("Cuenta corriente no se puede combinar con otra forma de pago")
 
         total_ajustado = Decimal(venta.total) * (
             Decimal("1") - Decimal(descuento_aplicado) / Decimal("100")
         )
 
-        if forma_pago.nombre.lower() == 'cuenta corriente':
+        if es_cuenta_corriente:
             venta.pagado = Decimal("0")
             venta.fecha_pago = None
             estado_code = 'on_account'
         else:
-            if Decimal(monto_abonado) < total_ajustado:
+            monto_total_pagos = sum(Decimal(str(p['monto'])) for p in pagos)
+            if monto_total_pagos < total_ajustado:
                 raise Exception("El monto abonado no cubre el total")
 
-            venta.pagado = Decimal(monto_abonado)
+            venta.pagado = monto_total_pagos
             estado_code = 'charged'
 
         venta.actualizar_saldo()
 
-        venta.forma_pago_id = forma_pago_id
+        # La forma de pago "principal" de la venta (la columna vieja, que
+        # sigue usando el resto del sistema) queda en la de mayor monto.
+        pago_principal = max(pagos, key=lambda p: Decimal(str(p['monto'])))
+        venta.forma_pago_id = pago_principal['forma_pago_id']
 
         if persona_autorizada_id:
             venta.persona_autorizada_id = persona_autorizada_id
@@ -426,31 +446,32 @@ class VentaService:
         venta.estado_id = nuevo_estado.id
 
         # =========================
-        # PAGO (SIEMPRE)
+        # PAGO (SIEMPRE, salvo cuenta corriente)
         # =========================
-        if forma_pago.nombre.lower() != 'cuenta corriente':
-
-            pago = Pago(
-                cliente_id=venta.cliente_id,  # puede ser None ✔
-                venta_id=venta.id, 
-                monto=Decimal(monto_abonado),
-                forma_pago_id=forma_pago_id,
-                observaciones=observaciones or f"Pago venta #{venta.id}"
-            )
-            db.session.add(pago)
-
-            # =========================
-            # MOVIMIENTO (SOLO SI HAY CLIENTE)
-            # =========================
-            if venta.cliente_id:
-                db.session.add(MovimientoCliente(
-                    cliente_id=venta.cliente_id,
-                    tipo=TipoMovimientoCliente.PAGO,
-                    monto=Decimal(monto_abonado),
+        if not es_cuenta_corriente:
+            for p in pagos:
+                monto_pago = Decimal(str(p['monto']))
+                pago = Pago(
+                    cliente_id=venta.cliente_id,  # puede ser None ✔
                     venta_id=venta.id,
-                    pago=pago,
-                    observaciones=f"Pago venta #{venta.id}"
-                ))
+                    monto=monto_pago,
+                    forma_pago_id=p['forma_pago_id'],
+                    observaciones=observaciones or f"Pago venta #{venta.id}"
+                )
+                db.session.add(pago)
+
+                # =========================
+                # MOVIMIENTO (SOLO SI HAY CLIENTE)
+                # =========================
+                if venta.cliente_id:
+                    db.session.add(MovimientoCliente(
+                        cliente_id=venta.cliente_id,
+                        tipo=TipoMovimientoCliente.PAGO,
+                        monto=monto_pago,
+                        venta_id=venta.id,
+                        pago=pago,
+                        observaciones=f"Pago venta #{venta.id}"
+                    ))
 
         db.session.commit()
         return venta.serialize()
