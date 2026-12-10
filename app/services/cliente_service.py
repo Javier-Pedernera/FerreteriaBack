@@ -455,85 +455,45 @@ class ClienteService:
         deuda_movimientos=None,
         saldo_favor=None
     ):
+        """
+        Corrige la diferencia entre la deuda "legacy" (sistema actual, por
+        venta) y la deuda calculada a partir de MovimientoCliente (sistema
+        nuevo, en paralelo). diferencia = deuda_legacy - deuda_movimientos.
+
+        Se limita a insertar UN solo movimiento de tipo AJUSTE que cierra
+        esa diferencia, con el signo que corresponda en cada sentido:
+        - diferencia > 0: al ledger de movimientos le falta deuda -> se le
+          agrega (monto negativo, mismo signo que un movimiento de VENTA).
+        - diferencia < 0: al ledger de movimientos le sobra deuda -> se le
+          resta (monto positivo, mismo signo que un PAGO/CREDITO).
+
+        No toca saldo_favor ni el pagado de ninguna venta: esto es
+        exclusivamente una correccion del ledger en paralelo, no un cobro
+        real ni una aplicacion de saldo a favor (eso son operaciones
+        aparte, con su propio flujo).
+        """
         cliente = Cliente.query.get_or_404(cliente_id)
 
         diferencia = Decimal(str(diferencia))
-        saldo_favor_actual = Decimal(str(cliente.saldo_favor or 0))
 
-        observacion_base = (
-            f"Migración legacy={deuda_legacy} "
-            f"movimientos={deuda_movimientos} "
-            f"saldo_favor={saldo_favor}"
+        if diferencia == 0:
+            return {"ok": True, "mensaje": "No hay diferencia que ajustar"}
+
+        observacion = (
+            f"Ajuste de migracion (legacy={deuda_legacy}, "
+            f"movimientos={deuda_movimientos}, saldo_favor={saldo_favor})"
         )
 
-        # 🔥 1. aplicar saldo a favor
-        aplicacion = min(diferencia, saldo_favor_actual)
-        cliente.saldo_favor = saldo_favor_actual - aplicacion
-
-        # 🔥 diferencia REAL que falta ajustar
-        diferencia_real = diferencia
-
-        # 🔥 2. aplicar como pago a ventas
-        ventas_pendientes = (
-            Venta.query
-            .filter_by(cliente_id=cliente_id)
-            .filter(Venta.pagado < Venta.total)
-            .order_by(Venta.fecha_venta)
-            .all()
+        movimiento = MovimientoCliente(
+            cliente_id=cliente_id,
+            tipo=TipoMovimientoCliente.AJUSTE,
+            monto=-diferencia,
+            observaciones=observacion
         )
-
-        monto_restante = aplicacion
-
-        for venta in ventas_pendientes:
-            saldo_venta = Decimal(venta.total) - Decimal(venta.pagado)
-
-            if monto_restante >= saldo_venta:
-                venta.pagado += saldo_venta
-                monto_restante -= saldo_venta
-
-                venta.actualizar_saldo()
-
-                estado = StatusService.get_status_by_code("charged")
-                if estado:
-                    venta.estado_id = estado.id
-
-            else:
-                venta.pagado += monto_restante
-                venta.actualizar_saldo()
-                monto_restante = Decimal("0")
-                break
-
-        # 🔥 3. generar AJUSTE SOLO por lo que falta
-        ultimo_movimiento = None
-
-        observacion_final = (
-            observacion_base +
-            f" | saldo_favor_usado={aplicacion}"
-        )
-
-        if diferencia_real > 0:
-            ultimo_movimiento = MovimientoCliente(
-                cliente_id=cliente_id,
-                tipo=TipoMovimientoCliente.AJUSTE,
-                monto=-diferencia_real,
-                observaciones=observacion_final + " | genera deuda ajustada"
-            )
-            db.session.add(ultimo_movimiento)
-
-        # 🔥 4. registrar consumo de saldo
-        # if aplicacion > 0:
-        #     db.session.add(
-        #         MovimientoCliente(
-        #             cliente_id=cliente_id,
-        #             tipo=TipoMovimientoCliente.CREDITO,
-        #             monto=aplicacion,
-        #             observaciones=observacion_final + " | consumo saldo a favor"
-        #         )
-        #     )
-
+        db.session.add(movimiento)
         db.session.commit()
 
-        return ultimo_movimiento.serialize() if ultimo_movimiento else {"ok": True}
+        return movimiento.serialize()
 
 
     @staticmethod

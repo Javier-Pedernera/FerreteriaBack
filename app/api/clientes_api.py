@@ -156,8 +156,12 @@ def crear_ajuste_migracion(cliente_id):
         return jsonify({"error": "Body requerido"}), 400
 
     diferencia = data.get("diferencia")
-    deuda_legacy = data.get("deuda_legacy")
-    deuda_movimientos = data.get("deuda_movimientos")
+    # El frontend manda "legacy"/"movimientos" (ver crearMovimientoAjuste en
+    # clienteService.ts), no "deuda_legacy"/"deuda_movimientos" - quedaban
+    # siempre en None y la observacion del ajuste no reflejaba los numeros
+    # reales. Solo afecta el texto que se guarda, no el calculo.
+    deuda_legacy = data.get("legacy")
+    deuda_movimientos = data.get("movimientos")
     saldo_favor = data.get("saldo_favor")
 
     if diferencia is None:
