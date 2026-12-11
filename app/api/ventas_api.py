@@ -28,11 +28,13 @@ def listar():
         facturada = facturada_raw.lower() in ('true', '1')
     sin_cliente_raw = request.args.get('sin_cliente')
     sin_cliente = sin_cliente_raw is not None and sin_cliente_raw.lower() in ('true', '1')
+    venta_id = request.args.get('venta_id', type=int)
+    total = request.args.get('total', type=float)
 
     try:
         ventas_data = VentaService.obtener_filtradas(
             estado, fecha, page, per_page, cliente_id=cliente_id, facturada=facturada,
-            sin_cliente=sin_cliente
+            sin_cliente=sin_cliente, venta_id=venta_id, total=total
         )
         return jsonify(ventas_data)
     except Exception as e:

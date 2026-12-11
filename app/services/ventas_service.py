@@ -202,7 +202,7 @@ class VentaService:
 
     @staticmethod
     def obtener_filtradas(estado_code=None, fecha_str=None, page=1, per_page=10, cliente_id=None, facturada=None,
-                           sin_cliente=False):
+                           sin_cliente=False, venta_id=None, total=None):
         query = Venta.query.join(Status, Venta.estado_id == Status.id)
 
         estado_deleted = Status.query.filter_by(code='deleted').first()
@@ -212,6 +212,12 @@ class VentaService:
         elif sin_cliente:
             # Ventas de "mostrador" (consumidor final, sin cliente asociado).
             query = query.filter(Venta.cliente_id.is_(None))
+
+        if venta_id:
+            query = query.filter(Venta.id == venta_id)
+
+        if total is not None:
+            query = query.filter(Venta.total == total)
 
         if facturada is not None:
             if facturada:
@@ -281,7 +287,40 @@ class VentaService:
         # =========================
         # 🔹 ACTUALIZAR CAMPOS
         # =========================
+        cliente_anterior_id = venta.cliente_id
         venta.cliente_id = data.get('cliente_id', venta.cliente_id)
+
+        # Si cambió el cliente, reasignarle (o borrarle) los movimientos y
+        # pagos de ESTA venta puntual - mismo criterio que en
+        # gestionar_edicion_venta, ver ese comentario para el detalle.
+        if 'cliente_id' in data and venta.cliente_id != cliente_anterior_id:
+            pagos_de_la_venta = Pago.query.filter_by(venta_id=venta.id).all()
+            movimientos_de_la_venta = MovimientoCliente.query.filter_by(venta_id=venta.id).all()
+
+            if venta.cliente_id:
+                ids_pago_con_movimiento = {
+                    m.pago_id for m in movimientos_de_la_venta
+                    if m.tipo == TipoMovimientoCliente.PAGO and m.pago_id
+                }
+                for p in pagos_de_la_venta:
+                    p.cliente_id = venta.cliente_id
+                    if p.id not in ids_pago_con_movimiento:
+                        db.session.add(MovimientoCliente(
+                            cliente_id=venta.cliente_id,
+                            tipo=TipoMovimientoCliente.PAGO,
+                            monto=p.monto,
+                            venta_id=venta.id,
+                            pago=p,
+                            observaciones=f"Pago venta #{venta.id} (generado al asignarle cliente)"
+                        ))
+                for m in movimientos_de_la_venta:
+                    m.cliente_id = venta.cliente_id
+            else:
+                for p in pagos_de_la_venta:
+                    p.cliente_id = None
+                for m in movimientos_de_la_venta:
+                    db.session.delete(m)
+
         venta.total = Decimal(data.get('total', venta.total))
         venta.descuento = Decimal(data.get('descuento', venta.descuento or 0))
         venta.forma_pago_id = data.get('forma_pago_id', venta.forma_pago_id)
@@ -804,13 +843,57 @@ class VentaService:
         era_cuenta_corriente = bool(
             forma_pago_anterior and forma_pago_anterior.nombre.lower() == 'cuenta corriente'
         )
-    
+        cliente_anterior_id = venta.cliente_id
+
         # =========================
         # 🔹 CAMPOS SIMPLES
         # =========================
         if 'cliente_id' in data:
             venta.cliente_id = data['cliente_id']
-    
+
+        # =========================
+        # 🔹 REASIGNAR (O BORRAR) LOS MOVIMIENTOS/PAGOS DE ESTA VENTA SI
+        # CAMBIÓ EL CLIENTE
+        # =========================
+        # Solo toca lo que pertenece a ESTA venta puntual (venta_id=venta.id),
+        # nunca otros movimientos del cliente anterior ni su saldo_favor.
+        if 'cliente_id' in data and venta.cliente_id != cliente_anterior_id:
+            pagos_de_la_venta = Pago.query.filter_by(venta_id=venta.id).all()
+            movimientos_de_la_venta = MovimientoCliente.query.filter_by(venta_id=venta.id).all()
+
+            if venta.cliente_id:
+                # Se asignó/cambió el cliente: todo lo de esta venta pasa a
+                # ser suyo. Si algún pago ya cobrado nunca tuvo su movimiento
+                # (se cobró sin cliente en su momento), se genera ahora para
+                # que quede reflejado en su cuenta.
+                ids_pago_con_movimiento = {
+                    m.pago_id for m in movimientos_de_la_venta
+                    if m.tipo == TipoMovimientoCliente.PAGO and m.pago_id
+                }
+                for p in pagos_de_la_venta:
+                    p.cliente_id = venta.cliente_id
+                    if p.id not in ids_pago_con_movimiento:
+                        db.session.add(MovimientoCliente(
+                            cliente_id=venta.cliente_id,
+                            tipo=TipoMovimientoCliente.PAGO,
+                            monto=p.monto,
+                            venta_id=venta.id,
+                            pago=p,
+                            observaciones=f"Pago venta #{venta.id} (generado al asignarle cliente)"
+                        ))
+                for m in movimientos_de_la_venta:
+                    m.cliente_id = venta.cliente_id
+            else:
+                # Se le quitó el cliente: un MovimientoCliente no puede
+                # existir sin cliente (cliente_id no admite NULL), así que
+                # se borran en vez de dejarlos pegados al cliente anterior.
+                # El Pago en sí (el cobro real) se conserva, solo se
+                # desvincula del cliente.
+                for p in pagos_de_la_venta:
+                    p.cliente_id = None
+                for m in movimientos_de_la_venta:
+                    db.session.delete(m)
+
         if 'forma_pago_id' in data:
             venta.forma_pago_id = data['forma_pago_id']
     
