@@ -1,4 +1,5 @@
 from flask import Blueprint, request, jsonify
+from datetime import datetime
 
 from app.models.empresa_fiscal_config import EmpresaFiscalConfig
 from app.services.arca_service import ArcaService, TLSAdapter
@@ -101,8 +102,17 @@ def actualizar_factura(id):
 # --------------------------------------------------
 @facturacion_api.route('/facturas/<int:id>/emitir', methods=['POST'])
 def emitir_factura(id):
+    data = request.get_json(silent=True) or {}
+    fecha_comprobante_raw = data.get("fecha_comprobante")
+    fecha_comprobante = None
+    if fecha_comprobante_raw:
+        try:
+            fecha_comprobante = datetime.strptime(fecha_comprobante_raw, "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify({"message": "fecha_comprobante inválida, formato esperado YYYY-MM-DD"}), 400
+
     try:
-        factura = FacturacionService.emitir_factura_arca(id)
+        factura = FacturacionService.emitir_factura_arca(id, fecha_comprobante)
         return jsonify(factura.serialize()), 200
 
     except ValueError as e:

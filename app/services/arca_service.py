@@ -198,7 +198,7 @@ class ArcaService:
     # WSFE AUTORIZAR COMPROBANTE
     # =====================================================
 
-    def wsfe_autorizar(self, token, sign, factura):
+    def wsfe_autorizar(self, token, sign, factura, fecha_comprobante=None):
         from requests import Session
         from zeep import Client
         from zeep.transports import Transport
@@ -290,7 +290,7 @@ class ArcaService:
             "DocNro": int(doc_nro),
             "CbteDesde": int(numero),
             "CbteHasta": int(numero),
-            "CbteFch": datetime.now().strftime("%Y%m%d"),
+            "CbteFch": (fecha_comprobante or datetime.now().date()).strftime("%Y%m%d"),
             "ImpTotal": float(factura.total),
             "ImpTotConc": 0,
             "ImpNeto": float(factura.total),
@@ -373,9 +373,9 @@ class ArcaService:
     # MÉTODO PRINCIPAL
     # =====================================================
 
-    def emitir_comprobante(self, factura):
+    def emitir_comprobante(self, factura, fecha_comprobante=None):
         token, sign = self.obtener_token()
-        return self.wsfe_autorizar(token, sign, factura)
+        return self.wsfe_autorizar(token, sign, factura, fecha_comprobante)
     
     def probar_wsfe(self, cbte_tipo: int, pto_venta: int = 1):
         from requests import Session

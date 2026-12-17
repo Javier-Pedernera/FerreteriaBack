@@ -181,11 +181,23 @@ class FacturacionService:
         return factura
     
     @staticmethod
-    def emitir_factura_arca(factura_id):
+    def emitir_factura_arca(factura_id, fecha_comprobante=None):
 
         factura = Factura.query.get(factura_id)
         if not factura:
             raise ValueError("Factura no encontrada")
+
+        if fecha_comprobante:
+            # ARCA solo acepta, para comprobantes de productos (Concepto 1),
+            # una fecha de comprobante dentro de +/-5 días corridos respecto
+            # de la fecha real de emisión. Si no, rechaza el CAE.
+            hoy = date.today()
+            diferencia_dias = (fecha_comprobante - hoy).days
+            if abs(diferencia_dias) > 5:
+                raise ValueError(
+                    "La fecha de la factura no puede diferir más de 5 días de hoy "
+                    "(es el límite que permite ARCA para comprobantes de productos)."
+                )
 
         if factura.estado == "emitida":
             raise ValueError("Factura ya emitida")
@@ -222,7 +234,7 @@ class FacturacionService:
         arca = ArcaService(empresa_config)
 
         try:
-            resp = arca.emitir_comprobante(factura)
+            resp = arca.emitir_comprobante(factura, fecha_comprobante)
         except Exception:
             factura.estado = "pendiente"
             db.session.commit()
@@ -237,7 +249,7 @@ class FacturacionService:
         factura.numero_comprobante = f"{factura.punto_venta_emitido:04d}-{factura.arca_numero_cbte:08d}"
 
         # 🔹 fecha fiscal de emisión
-        factura.fecha_emision = date.today()
+        factura.fecha_emision = fecha_comprobante or date.today()
 
         factura.arca_cae = resp["cae"]
         factura.arca_cae_vto = resp["vto"]
