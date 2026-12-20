@@ -827,6 +827,7 @@ class VentaService:
             "forma_pago_id": 2,
             "descuento": 10,                       # porcentaje
             "observaciones": "...",
+            "persona_autorizada_id": 3,             # o None
             "motivo": "Se cargó mal la cantidad",  # para la nota
             "usuario_id": 1,                        # para la nota
             "detalles": [
@@ -902,7 +903,10 @@ class VentaService:
     
         if 'observaciones' in data:
             venta.observaciones = data['observaciones']
-    
+
+        if 'persona_autorizada_id' in data:
+            venta.persona_autorizada_id = data['persona_autorizada_id']
+
         forma_pago_nueva = FormaPago.query.get(venta.forma_pago_id) if venta.forma_pago_id else None
         es_cuenta_corriente = bool(forma_pago_nueva and forma_pago_nueva.nombre.lower() == 'cuenta corriente')
     
