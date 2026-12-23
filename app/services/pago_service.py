@@ -3,7 +3,7 @@ from decimal import Decimal
 from sqlalchemy import func
 from app.models import Pago
 from app import db
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone, date as date_type
 from app.models.cliente import Cliente
 from app.models.venta import Venta
 from app.services.status_service import StatusService
@@ -63,6 +63,7 @@ class PagoService:
         monto: float,
         forma_pago_id: int = None,
         observaciones: str = None,
+        fecha_pago: date_type = None,
     ):
         cliente = Cliente.query.get_or_404(cliente_id)
 
@@ -71,12 +72,23 @@ class PagoService:
 
         total_disponible = monto_ingresado + credito_disponible
 
+        # Si el pago se asienta un día después de haberse recibido
+        # realmente, se puede elegir la fecha real. Se fija a mediodía UTC
+        # para que, sea cual sea la hora en que se carga, la fecha mostrada
+        # (que siempre se recorta de este mismo valor) sea la elegida.
+        fecha_dt = (
+            datetime.combine(fecha_pago, time(12, 0), tzinfo=timezone.utc)
+            if fecha_pago else None
+        )
+        fecha_kwargs = {"fecha": fecha_dt} if fecha_dt else {}
+
         # 1️⃣ Pago (UNO SOLO)
         pago = Pago(
             cliente_id=cliente_id,
             monto=monto_ingresado,
             forma_pago_id=forma_pago_id,
-            observaciones=observaciones
+            observaciones=observaciones,
+            **fecha_kwargs
         )
         db.session.add(pago)
 
@@ -131,7 +143,8 @@ class PagoService:
                 monto=aplicado,
                 venta_id=venta.id,
                 pago=pago,
-                observaciones=f"Aplicación pago a venta #{venta.id}"
+                observaciones=f"Aplicación pago a venta #{venta.id}",
+                **fecha_kwargs
             ))
 
         # 🔥 registrar uso de crédito
@@ -140,7 +153,8 @@ class PagoService:
                 cliente_id=cliente_id,
                 tipo=TipoMovimientoCliente.USO_CREDITO,
                 monto=-credito_usado_total,
-                observaciones="Uso de crédito disponible"
+                observaciones="Uso de crédito disponible",
+                **fecha_kwargs
             ))
 
             # 🔥 actualizar cache
@@ -153,7 +167,8 @@ class PagoService:
                 tipo=TipoMovimientoCliente.CREDITO,
                 monto=restante,
                 pago=pago,
-                observaciones="Saldo a favor generado"
+                observaciones="Saldo a favor generado",
+                **fecha_kwargs
             ))
 
             # 🔥 actualizar cache

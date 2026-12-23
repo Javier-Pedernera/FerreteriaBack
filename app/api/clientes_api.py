@@ -1,3 +1,4 @@
+from datetime import datetime
 from flask import Blueprint, jsonify, request
 from app import db
 from app.models.cliente import Cliente
@@ -59,9 +60,17 @@ def registrar_pago(cliente_id):
     forma_pago_id = data.get('forma_pago_id')
     observaciones = data.get('observaciones')
     usar_saldo_favor = data.get('usar_saldo_favor', False)
+    fecha_pago_raw = data.get('fecha_pago')
 
     if monto is None:
         return jsonify({"error": "El monto es obligatorio"}), 400
+
+    fecha_pago = None
+    if fecha_pago_raw:
+        try:
+            fecha_pago = datetime.strptime(fecha_pago_raw, "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify({"error": "fecha_pago debe tener el formato YYYY-MM-DD"}), 400
 
     # Registrar el pago usando el servicio
     pago, restante = PagoService.registrar_pago_cliente(
@@ -69,6 +78,7 @@ def registrar_pago(cliente_id):
         monto=monto,
         forma_pago_id=forma_pago_id,
         observaciones=observaciones,
+        fecha_pago=fecha_pago,
         # usar_saldo_favor=usar_saldo_favor
     )
 
