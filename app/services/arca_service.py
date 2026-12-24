@@ -47,11 +47,13 @@ class ArcaService:
         if es_produccion:
             self.wsaa_url = Config.ARCA_WSAA_URL_PROD
             self.wsfe_url = Config.ARCA_WSFE_URL_PROD
+            self.padron_url = Config.ARCA_PADRON_URL_PROD
             fallback_pfx_path = Config.ARCA_PFX_PATH_PROD
             fallback_pfx_password = Config.ARCA_PFX_PASSWORD_PROD
         else:
             self.wsaa_url = Config.ARCA_WSAA_URL_TEST
             self.wsfe_url = Config.ARCA_WSFE_URL_TEST
+            self.padron_url = Config.ARCA_PADRON_URL_TEST
             fallback_pfx_path = Config.ARCA_PFX_PATH_TEST
             fallback_pfx_password = Config.ARCA_PFX_PASSWORD_TEST
 
@@ -90,7 +92,7 @@ class ArcaService:
     # FIRMA CMS (usa certificado desde DB)
     # =====================================================
 
-    def generar_tra(self) -> str:
+    def generar_tra(self, service: str = "wsfe") -> str:
         now = datetime.now(timezone.utc)  # UTC con tzinfo
         generation_time = (now - timedelta(minutes=1)).isoformat(timespec="seconds")
         expiration_time = (now + timedelta(minutes=5)).isoformat(timespec="seconds")
@@ -103,7 +105,7 @@ class ArcaService:
         <generationTime>{generation_time}</generationTime>
         <expirationTime>{expiration_time}</expirationTime>
     </header>
-    <service>wsfe</service>
+    <service>{service}</service>
     </loginTicketRequest>"""
 
         return tra
@@ -147,8 +149,8 @@ class ArcaService:
     # LOGIN WSAA
     # =====================================================
 
-    def login_wsaa(self):
-        tra_xml = self.generar_tra()
+    def login_wsaa(self, service: str = "wsfe"):
+        tra_xml = self.generar_tra(service)
         cms = self.firmar_tra(tra_xml)
 
         session = Session()
@@ -175,16 +177,22 @@ class ArcaService:
     # TOKEN CACHE
     # =====================================================
 
-    def obtener_token(self, force_new=False):
+    def obtener_token(self, force_new=False, service: str = "wsfe"):
         if not force_new:
-            token_db = ArcaToken.query.order_by(ArcaToken.id.desc()).first()
+            token_db = (
+                ArcaToken.query
+                .filter_by(service=service)
+                .order_by(ArcaToken.id.desc())
+                .first()
+            )
             if token_db and token_db.is_valid():
                 return token_db.token, token_db.sign
 
         # Genera uno nuevo (production)
-        token, sign, expiration = self.login_wsaa()  # asegúrate de que login_wsaa apunte a producción
+        token, sign, expiration = self.login_wsaa(service)  # asegúrate de que login_wsaa apunte a producción
 
         nuevo = ArcaToken(
+            service=service,
             token=token,
             sign=sign,
             expiration_time=expiration
@@ -194,6 +202,84 @@ class ArcaService:
         db.session.commit()
 
         return token, sign
+
+    # =====================================================
+    # CONSULTA PADRÓN (datos de un CUIT)
+    # =====================================================
+
+    def consultar_padron(self, cuit: str) -> dict:
+        """
+        Consulta razón social/nombre, condición de IVA y domicilio de un
+        CUIT contra el padrón de ARCA (ws_sr_padron_a13). Requiere que el
+        certificado tenga adherido este servicio en el Administrador de
+        Relaciones de Clave Fiscal (es un alta aparte de la de WSFE).
+        """
+        token, sign = self.obtener_token(service="ws_sr_padron_a13")
+
+        session = Session()
+        session.mount("https://", TLSAdapter())
+        transport = Transport(session=session)
+        client = Client(wsdl=self.padron_url, transport=transport)
+
+        response = client.service.getPersona(
+            token=token,
+            sign=sign,
+            cuitRepresentada=self.empresa.cuit,
+            idPersona=cuit,
+        )
+
+        data = serialize_object(response) or {}
+        persona = data.get("persona") or data
+
+        tipo_persona = (persona.get("tipoPersona") or "").upper()
+
+        if tipo_persona == "JURIDICA":
+            nombre = persona.get("razonSocial")
+        else:
+            partes = [persona.get("nombre"), persona.get("apellido")]
+            nombre = " ".join(p for p in partes if p) or persona.get("razonSocial")
+
+        direccion = None
+        domicilios = persona.get("domicilio") or persona.get("domicilioFiscal")
+        if domicilios:
+            lista = domicilios if isinstance(domicilios, list) else [domicilios]
+            preferido = next(
+                (d for d in lista if (d.get("tipoDomicilio") or "").upper() == "FISCAL"),
+                lista[0]
+            )
+            direccion = preferido.get("direccion") or preferido.get("domicilioLegal")
+
+        return {
+            "encontrado": True,
+            "cuit": cuit,
+            "nombre": nombre,
+            "tipo_persona": tipo_persona or None,
+            "direccion": direccion,
+            "condicion_iva_codigo": self._inferir_condicion_iva(persona),
+        }
+
+    @staticmethod
+    def _inferir_condicion_iva(persona: dict):
+        """
+        ARCA no manda un código único de "condición de IVA": hay que
+        inferirlo de las categorías/impuestos que lista el padrón. Si no
+        se puede determinar con confianza, devuelve None y se completa a
+        mano en el frontend.
+        """
+        if persona.get("categoriasMonotributo") or persona.get("datosMonotributo"):
+            return "MT"
+
+        impuestos = (
+            persona.get("impuesto")
+            or (persona.get("datosRegimenGeneral") or {}).get("impuesto")
+            or []
+        )
+        for imp in impuestos:
+            if imp.get("idImpuesto") == 30 and not imp.get("fechaBaja"):
+                return "RI"
+
+        return None
+
     # =====================================================
     # WSFE AUTORIZAR COMPROBANTE
     # =====================================================

@@ -7,6 +7,11 @@ class ArcaToken(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
 
+    # Servicio de ARCA para el que se pidió este ticket (ej. "wsfe",
+    # "ws_sr_padron_a13"). Cada servicio requiere su propio TA, no se
+    # puede reusar el de otro aunque el certificado sea el mismo.
+    service = db.Column(db.String(50), nullable=False, server_default="wsfe")
+
     token = db.Column(db.Text, nullable=False)
     sign = db.Column(db.Text, nullable=False)
 

@@ -1,10 +1,13 @@
 from datetime import datetime
 from flask import Blueprint, jsonify, request
+from zeep.exceptions import Fault
 from app import db
 from app.models.cliente import Cliente
 from app.services.cliente_service import ClienteService
 from app.services.pago_service import PagoService
 from app.services.resumen_cuenta_corriente import ResumenCuentaCorrienteService
+from app.services.empresa_fiscal_service import EmpresaFiscalService
+from app.services.arca_service import ArcaService
 
 clientes_bp = Blueprint('clientes_api', __name__)
 
@@ -25,6 +28,29 @@ def crear_cliente():
     data = request.json
     cliente = ClienteService.create_cliente(data)
     return jsonify(cliente.serialize()), 201
+
+@clientes_bp.route('/consultar-cuit/<cuit>', methods=['GET'])
+def consultar_cuit(cuit):
+    cuit_limpio = cuit.replace('-', '').replace(' ', '')
+    if not cuit_limpio.isdigit() or len(cuit_limpio) != 11:
+        return jsonify({"error": "El CUIT debe tener 11 dígitos"}), 400
+
+    try:
+        empresa = EmpresaFiscalService.get_empresa_activa()
+        resultado = ArcaService(empresa).consultar_padron(cuit_limpio)
+    except Fault as e:
+        mensaje = str(e)
+        if 'no autorizado' in mensaje.lower():
+            mensaje = (
+                "El certificado de ARCA no tiene habilitado el servicio de "
+                "Consulta de Padrón (hay que adherirlo en el Administrador "
+                "de Relaciones de Clave Fiscal, además de WSFE)."
+            )
+        return jsonify({"encontrado": False, "error": mensaje}), 200
+    except Exception as e:
+        return jsonify({"encontrado": False, "error": str(e)}), 200
+
+    return jsonify(resultado), 200
 
 @clientes_bp.route('/<int:cliente_id>', methods=['PUT'])
 def actualizar_cliente(cliente_id):

@@ -28,6 +28,12 @@ class Config:
     ARCA_WSAA_URL_TEST = "https://wsaahomo.afip.gov.ar/ws/services/LoginCms"
     ARCA_WSFE_URL_TEST = "https://wswhomo.afip.gov.ar/wsfev1/service.asmx"
 
+    # Consulta de padrón (ws_sr_padron_a13): requiere que el certificado
+    # tenga adherido este servicio en el Administrador de Relaciones de
+    # ARCA, además del de WSFE.
+    ARCA_PADRON_URL_PROD = "https://aws.afip.gov.ar/sr-padron/webservices/personaServiceA13?wsdl"
+    ARCA_PADRON_URL_TEST = "https://awshomo.afip.gov.ar/sr-padron/webservices/personaServiceA13?wsdl"
+
     # Certificados de fallback, siempre disponibles por ambiente (no
     # condicionados a ARCA_ENV), para que si una EmpresaFiscalConfig no trae
     # su propio cert_path/pfx_password, el fallback coincida con SU
