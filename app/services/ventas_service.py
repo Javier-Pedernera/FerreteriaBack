@@ -202,7 +202,7 @@ class VentaService:
 
     @staticmethod
     def obtener_filtradas(estado_code=None, fecha_str=None, page=1, per_page=10, cliente_id=None, facturada=None,
-                           sin_cliente=False, venta_id=None, total=None):
+                           sin_cliente=False, venta_id=None, total=None, forma_pago_id=None):
         query = Venta.query.join(Status, Venta.estado_id == Status.id)
 
         estado_deleted = Status.query.filter_by(code='deleted').first()
@@ -218,6 +218,9 @@ class VentaService:
 
         if total is not None:
             query = query.filter(Venta.total == total)
+
+        if forma_pago_id is not None:
+            query = query.filter(Venta.forma_pago_id == forma_pago_id)
 
         if facturada is not None:
             if facturada:

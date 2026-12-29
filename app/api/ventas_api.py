@@ -30,11 +30,12 @@ def listar():
     sin_cliente = sin_cliente_raw is not None and sin_cliente_raw.lower() in ('true', '1')
     venta_id = request.args.get('venta_id', type=int)
     total = request.args.get('total', type=float)
+    forma_pago_id = request.args.get('forma_pago_id', type=int)
 
     try:
         ventas_data = VentaService.obtener_filtradas(
             estado, fecha, page, per_page, cliente_id=cliente_id, facturada=facturada,
-            sin_cliente=sin_cliente, venta_id=venta_id, total=total
+            sin_cliente=sin_cliente, venta_id=venta_id, total=total, forma_pago_id=forma_pago_id
         )
         return jsonify(ventas_data)
     except Exception as e:
