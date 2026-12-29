@@ -1,4 +1,5 @@
 from sqlalchemy import func
+from sqlalchemy.orm import selectinload
 from datetime import date, datetime, timedelta
 from app import db
 from app.models.status import Status
@@ -176,7 +177,10 @@ class EstadisticasService:
         cantidades = {r.forma_pago_id: {'formaPago': r.formaPago, 'cantidad': r.cantidad} for r in q_cantidad.all()}
 
         # -------- monto repartido por forma de pago real --------
-        q_ventas = Venta.query.filter(
+        # selectinload evita el N+1 de "venta.pagos" (lazy por defecto):
+        # sin esto, con miles de ventas cobradas (producción) cada una
+        # dispara su propia query y la respuesta termina colgándose.
+        q_ventas = Venta.query.options(selectinload(Venta.pagos)).filter(
             Venta.fecha_pago.isnot(None),
             Venta.estado_id != deleted_status_id
         )
