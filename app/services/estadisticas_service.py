@@ -10,6 +10,7 @@ from app.models.pedido_proveedor import PedidoProveedor
 from app.models.detalle_pedido_proveedor import DetallePedidoProveedor
 from app.models.forma_pago import FormaPago
 from app.models.categoria import Categoria
+from app.models.factura import Factura
 
 
 class EstadisticasService:
@@ -762,3 +763,95 @@ class EstadisticasService:
             }
             for r in q.all()
         ]
+
+    # --------------------------------------------------
+    # FACTURACION EMITIDA EN ARCA (para controlar el limite del
+    # monotributo: a diferencia de ventas_por_periodo, acá solo cuenta lo
+    # que realmente tiene CAE, no el total de ventas).
+    # --------------------------------------------------
+    @staticmethod
+    def facturacion_diaria(mes=None):
+        """mes: 'YYYY-MM'. Si no se pasa, usa el mes actual."""
+        if mes:
+            try:
+                anio_str, mes_str = mes.split('-')
+                anio, mes_num = int(anio_str), int(mes_str)
+            except (ValueError, AttributeError):
+                anio, mes_num = date.today().year, date.today().month
+        else:
+            hoy = date.today()
+            anio, mes_num = hoy.year, hoy.month
+
+        q = db.session.query(
+            func.date(Factura.fecha_emision).label('fecha'),
+            func.sum(Factura.total).label('total'),
+            func.count(Factura.id).label('cantidad')
+        ).filter(
+            Factura.estado == 'emitida',
+            func.extract('year', Factura.fecha_emision) == anio,
+            func.extract('month', Factura.fecha_emision) == mes_num
+        ).group_by(
+            func.date(Factura.fecha_emision)
+        ).order_by(
+            func.date(Factura.fecha_emision)
+        )
+
+        return [
+            {'fecha': str(r.fecha), 'total': float(r.total), 'cantidad': r.cantidad}
+            for r in q.all()
+        ]
+
+    @staticmethod
+    def facturacion_mensual(anio=None):
+        anio = anio or date.today().year
+
+        q = db.session.query(
+            func.extract('month', Factura.fecha_emision).label('mes'),
+            func.sum(Factura.total).label('total'),
+            func.count(Factura.id).label('cantidad')
+        ).filter(
+            Factura.estado == 'emitida',
+            func.extract('year', Factura.fecha_emision) == anio
+        ).group_by('mes').order_by('mes')
+
+        return [
+            {'fecha': f"{anio}-{int(r.mes):02d}", 'total': float(r.total), 'cantidad': r.cantidad}
+            for r in q.all()
+        ]
+
+    @staticmethod
+    def proyeccion_anual_facturacion(anio=None):
+        anio = anio or date.today().year
+        hoy = date.today()
+
+        total_anio = db.session.query(
+            func.coalesce(func.sum(Factura.total), 0)
+        ).filter(
+            Factura.estado == 'emitida',
+            func.extract('year', Factura.fecha_emision) == anio
+        ).scalar()
+        total_anio = float(total_anio or 0)
+
+        inicio_anio = date(anio, 1, 1)
+        fin_anio = date(anio, 12, 31)
+        dias_del_anio = (fin_anio - inicio_anio).days + 1
+
+        if anio == hoy.year:
+            dias_transcurridos = (hoy - inicio_anio).days + 1
+        elif anio < hoy.year:
+            dias_transcurridos = dias_del_anio
+        else:
+            dias_transcurridos = 0
+
+        proyeccion = (
+            total_anio / dias_transcurridos * dias_del_anio
+            if dias_transcurridos > 0 else 0
+        )
+
+        return {
+            'anio': anio,
+            'totalFacturado': total_anio,
+            'diasTranscurridos': dias_transcurridos,
+            'diasDelAnio': dias_del_anio,
+            'proyeccionAnual': round(proyeccion, 2)
+        }

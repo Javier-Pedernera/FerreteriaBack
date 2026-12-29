@@ -25,6 +25,27 @@ def listar_ventas_por_cliente(cliente_id):
     data = EstadisticasService.ventas_cliente(cliente_id, periodo)
     return jsonify(data), 200
 
+# GET /estadisticas/facturacion/diaria?mes=YYYY-MM
+@estadisticas_bp.route('/facturacion/diaria', methods=['GET'])
+def listar_facturacion_diaria():
+    mes = request.args.get('mes')
+    data = EstadisticasService.facturacion_diaria(mes)
+    return jsonify(data), 200
+
+# GET /estadisticas/facturacion/mensual?anio=YYYY
+@estadisticas_bp.route('/facturacion/mensual', methods=['GET'])
+def listar_facturacion_mensual():
+    anio = request.args.get('anio', type=int)
+    data = EstadisticasService.facturacion_mensual(anio)
+    return jsonify(data), 200
+
+# GET /estadisticas/facturacion/proyeccion?anio=YYYY
+@estadisticas_bp.route('/facturacion/proyeccion', methods=['GET'])
+def obtener_proyeccion_facturacion():
+    anio = request.args.get('anio', type=int)
+    data = EstadisticasService.proyeccion_anual_facturacion(anio)
+    return jsonify(data), 200
+
 @estadisticas_bp.route('/resumen', methods=['GET'])
 def resumen_estadisticas():
     data = EstadisticasService.resumen()
